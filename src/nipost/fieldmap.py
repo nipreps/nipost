@@ -155,3 +155,35 @@ def reconstruct_gradient(
     img = nb.Nifti1Image(grad.astype('float32'), target.affine)
     img.header.set_intent('vector', name='fmap grad Hz/mm')
     return img
+
+
+def estimate_gradient(fieldmap: SpatialImage) -> nb.Nifti1Image:
+    """Estimate the gradient of a fieldmap sampled on a voxel grid
+
+    Takes central differences of each volume of ``fieldmap`` along its voxel axes, and
+    expresses them along its world axes, as :math:`\\nabla_i f\\,A^{-1}`, where
+    :math:`A` is the linear part of the affine of ``fieldmap``.
+
+    Parameters
+    ----------
+    fieldmap
+        A 3D or 4D fieldmap, in Hz.
+
+    Returns
+    -------
+    gradient
+        The gradient in Hz/mm, as a float32 vector image of shape
+        ``(*fieldmap.shape[:3], n_volumes, 3)`` with the affine of ``fieldmap``, where
+        ``n_volumes`` is 1 for a 3D fieldmap.
+    """
+    data = fieldmap.get_fdata(dtype='f4')
+    if data.ndim == 3:
+        data = data[..., np.newaxis]
+    # Hz per voxel, along the voxel axes
+    grad_vox = np.stack(np.gradient(data, axis=(0, 1, 2)), axis=-1)
+    # Hz/mm, along the world axes
+    grad = grad_vox @ np.linalg.inv(fieldmap.affine[:3, :3]).astype('f4')
+
+    img = nb.Nifti1Image(grad.astype('float32'), fieldmap.affine)
+    img.header.set_intent('vector', name='fmap grad Hz/mm')
+    return img

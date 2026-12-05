@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from nibabel.spatialimages import SpatialImage
 
     InterpolationOrder = Literal[0, 1, 2, 3, 4, 5]
+    FieldmapSpace = Literal['target', 'volume']
     InterpolationMode = Literal[
         'reflect',
         'grid-mirror',
@@ -44,6 +45,8 @@ def resample_vol(
     mode: InterpolationMode = 'grid-constant',
     cval: float = 0.0,
     prefilter: bool = True,
+    *,
+    fmap_space: FieldmapSpace = 'target',
 ) -> np.ndarray:
     """Resample a volume at specified coordinates
 
@@ -67,7 +70,7 @@ def resample_vol(
         of the data array in the second dimension.
     fieldmap_gradient
         The gradient of the fieldmap with respect to the source voxel index, in Hz
-        per voxel, sampled at ``coordinates``, with shape ``(*coordinates.shape[1:], 3)``.
+        per voxel, in the space of ``fmap_hz``, with shape ``(*fmap_hz.shape, 3)``.
         Used to calculate the Jacobian determinant of the susceptibility distortion
         in the given volume.
         If ``None``, Jacobian modulation is not applied.
@@ -76,7 +79,7 @@ def resample_vol(
         volume into the BOLD reference space. This affine must be in VOX2VOX
         form.
     fmap_hz
-        The fieldmap, sampled to the target space (at ``coordinates``), in Hz
+        The fieldmap, in Hz, in the space given by ``fmap_space``.
     output
         The dtype or a pre-allocated array for sampling into the target space.
         If pre-allocated, ``output.shape == coordinates.shape[1:]``.
@@ -89,6 +92,11 @@ def resample_vol(
         Value to fill past edges of ``data`` if ``mode`` is ``'constant'``.
     prefilter
         Determines if ``data`` is pre-filtered before interpolation.
+    fmap_space
+        Space of ``fmap_hz`` and ``fieldmap_gradient``: ``'target'``, sampled at
+        ``coordinates``, or ``'volume'``, on the voxel grid of ``data``, in the
+        undistorted space of this volume before head-motion correction. A ``'volume'``
+        field and its gradient are sampled after head motion, with linear interpolation.
 
     Returns
     -------
@@ -105,8 +113,13 @@ def resample_vol(
         # Copy coordinates to avoid interfering with other calls
         coordinates = coordinates.copy()
 
-    vsm = fmap_hz * pe_info[1]
-    coordinates[pe_info[0], ...] += vsm
+    axis, trt = pe_info
+    if fmap_space == 'volume':
+        # The field of this volume, where the head is in this volume
+        vsm = ndi.map_coordinates(fmap_hz, coordinates, order=1, mode='nearest') * trt
+    else:
+        vsm = fmap_hz * trt
+    coordinates[axis, ...] += vsm
 
     result = ndi.map_coordinates(
         data,
@@ -118,8 +131,16 @@ def resample_vol(
         prefilter=prefilter,
     )
 
-    if fieldmap_gradient is not None:
-        axis, trt = pe_info
+    if fieldmap_gradient is not None and fmap_space == 'volume':
+        # The field is in the pose of this volume: J = 1 + trt * dF/d(axis),
+        # sampled where the field was sampled
+        coordinates[axis, ...] -= vsm
+        gradient = ndi.map_coordinates(
+            fieldmap_gradient[..., axis], coordinates, order=1, mode='nearest'
+        )
+        jac = 1 + trt * gradient
+        result *= np.clip(jac, 0, None)
+    elif fieldmap_gradient is not None:
         # Pull the PE step back into the reference pose: J = 1 + trt * g . inv(H)[:, axis]
         step = np.eye(3)[axis] if hmc_xfm is None else np.linalg.inv(hmc_xfm[:3, :3])[:, axis]
         jac = 1 + trt * (fieldmap_gradient @ step.astype('f4'))
@@ -141,6 +162,8 @@ async def resample_series_async(
     cval: float = 0.0,
     prefilter: bool = True,
     max_concurrent: int = min(os.cpu_count(), 12),  # type: ignore[type-var,assignment]
+    *,
+    fmap_space: FieldmapSpace = 'target',
 ) -> np.ndarray:
     """Resample a 4D time series at specified coordinates
 
@@ -164,14 +187,16 @@ async def resample_series_async(
         of the data array in the second dimension.
     fieldmap_gradient
         The gradient of the fieldmap with respect to the source voxel index, in Hz
-        per voxel, with shape ``(*coordinates.shape[1:], 3)``. If given, each volume
-        is multiplied by its own Jacobian; see :func:`resample_vol`.
+        per voxel, with shape ``(*fmap_hz.shape, 3)``. If given, each volume is
+        multiplied by its own Jacobian; see :func:`resample_vol`.
     hmc_xfm
         A sequence of affine transformations accounting for head motion from
         the individual volume into the BOLD reference space.
         These affines must be in VOX2VOX form.
     fmap_hz
-        The fieldmap, sampled to the target space, in Hz
+        The fieldmap, in Hz. For ``fmap_space='target'``, a 3D field sampled to the
+        target space. For ``fmap_space='volume'``, a 4D field on the voxel grid of
+        ``data``, with one volume per volume of ``data``; see :func:`resample_vol`.
     output_dtype
         The dtype of the output array.
     order
@@ -185,6 +210,9 @@ async def resample_series_async(
         Determines if ``data`` is pre-filtered before interpolation.
     max_concurrent
         Maximum number of volumes to resample concurrently
+    fmap_space
+        Space of ``fmap_hz`` and ``fieldmap_gradient``, ``'target'`` or ``'volume'``;
+        see :func:`resample_vol`.
 
     Returns
     -------
@@ -193,19 +221,42 @@ async def resample_series_async(
         where N is the number of volumes in ``data``.
     """
     output: np.dtype | None = np.dtype(output_dtype) if output_dtype is not None else None
+    n_volumes = data.shape[-1] if data.ndim == 4 else 1
+    if fmap_space == 'volume':
+        if fmap_hz.ndim != 4 or fmap_hz.shape[-1] != n_volumes:
+            raise ValueError(
+                f'A volume-space fieldmap must be 4D with {n_volumes} volume(s), '
+                f'got shape {fmap_hz.shape}.'
+            )
+        fmap_vols = list(np.rollaxis(fmap_hz, -1, 0))
+        if fieldmap_gradient is not None and fieldmap_gradient.shape != (*fmap_hz.shape, 3):
+            raise ValueError(
+                f'A volume-space fieldmap gradient must have shape {(*fmap_hz.shape, 3)}, '
+                f'got {fieldmap_gradient.shape}.'
+            )
+        grad_vols = (
+            list(np.moveaxis(fieldmap_gradient, -2, 0))
+            if fieldmap_gradient is not None
+            else [None] * n_volumes
+        )
+    else:
+        fmap_vols = [fmap_hz] * n_volumes
+        grad_vols = [fieldmap_gradient] * n_volumes
+
     if data.ndim == 3:
         return resample_vol(
             data,
             coordinates,
             pe_info[0],
-            fieldmap_gradient,
+            grad_vols[0],
             hmc_xfms[0] if hmc_xfms else None,
-            fmap_hz,
+            fmap_vols[0],
             output,
             order,
             mode,
             cval,
             prefilter,
+            fmap_space=fmap_space,
         )
 
     semaphore = asyncio.Semaphore(max_concurrent)
@@ -222,14 +273,15 @@ async def resample_series_async(
                     data=volume,
                     coordinates=coordinates,
                     pe_info=pe_info[volid],
-                    fieldmap_gradient=fieldmap_gradient,
+                    fieldmap_gradient=grad_vols[volid],
                     hmc_xfm=hmc_xfms[volid] if hmc_xfms else None,
-                    fmap_hz=fmap_hz,
+                    fmap_hz=fmap_vols[volid],
                     output=out_array[..., volid],
                     order=order,
                     mode=mode,
                     cval=cval,
                     prefilter=prefilter,
+                    fmap_space=fmap_space,
                 ),
                 semaphore,
             )
@@ -255,6 +307,8 @@ def resample_series(
     cval: float = 0.0,
     prefilter: bool = True,
     nthreads: int = 1,
+    *,
+    fmap_space: FieldmapSpace = 'target',
 ) -> np.ndarray:
     """Resample a 4D time series at specified coordinates
 
@@ -278,14 +332,16 @@ def resample_series(
         of the data array in the second dimension.
     fieldmap_gradient
         The gradient of the fieldmap with respect to the source voxel index, in Hz
-        per voxel, with shape ``(*coordinates.shape[1:], 3)``. If given, each volume
-        is multiplied by its own Jacobian; see :func:`resample_vol`.
+        per voxel, with shape ``(*fmap_hz.shape, 3)``. If given, each volume is
+        multiplied by its own Jacobian; see :func:`resample_vol`.
     hmc_xfm
         A sequence of affine transformations accounting for head motion from
         the individual volume into the BOLD reference space.
         These affines must be in VOX2VOX form.
     fmap_hz
-        The fieldmap, sampled to the target space, in Hz
+        The fieldmap, in Hz. For ``fmap_space='target'``, a 3D field sampled to the
+        target space. For ``fmap_space='volume'``, a 4D field on the voxel grid of
+        ``data``, with one volume per volume of ``data``; see :func:`resample_vol`.
     output_dtype
         The dtype of the output array.
     order
@@ -299,6 +355,9 @@ def resample_series(
         Determines if ``data`` is pre-filtered before interpolation.
     nthreads
         Number of threads to use for parallel resampling
+    fmap_space
+        Space of ``fmap_hz`` and ``fieldmap_gradient``, ``'target'`` or ``'volume'``;
+        see :func:`resample_vol`.
 
     Returns
     -------
@@ -320,6 +379,7 @@ def resample_series(
             cval=cval,
             prefilter=prefilter,
             max_concurrent=nthreads,
+            fmap_space=fmap_space,
         )
     )
 
@@ -337,6 +397,8 @@ def resample_image[T: SpatialImage](
     mode: InterpolationMode = 'grid-constant',
     cval: float = 0.0,
     prefilter: bool = True,
+    *,
+    fieldmap_space: FieldmapSpace = 'target',
 ) -> T:
     r"""Resample a 3- or 4D image into a target space, applying head-motion
     and susceptibility-distortion correction simultaneously.
@@ -351,22 +413,31 @@ def resample_image[T: SpatialImage](
         A nitransforms TransformChain that maps images from the individual
         BOLD volume space into the target space.
     fieldmap
-        The fieldmap, in Hz, sampled in the target space
+        The fieldmap, in Hz, in the space given by ``fieldmap_space``.
     pe_info
         A list of readout vectors in the form of (axis, signed-readout-time)
         ``(1, -0.04)`` becomes ``[0, -0.04, 0]``, which indicates that a
         +1 Hz deflection in the field shifts 0.04 voxels toward the start
         of the data array in the second dimension.
     fieldmap_gradient
-        The gradient of the fieldmap in Hz/mm, sampled in the target space, from
-        :func:`~nipost.fieldmap.reconstruct_gradient`, whose ``fmap2epi`` maps
-        ``source`` world points to fieldmap points.
-        Each volume is multiplied by its own Jacobian,
-        :math:`J_t = 1 + \tau_t\,\mathbf g\cdot(\tilde H_t^{-1})_{[:,p_t]}`,
-        clipped at 0, where :math:`\mathbf g` is the gradient with respect to the
-        source voxel index, :math:`\tilde H_t` the volume's head motion in voxel
-        coordinates, and :math:`(p_t, \tau_t)` its ``pe_info``.
-        If ``None``, no modulation is applied. Requires ``fieldmap``.
+        The gradient of the fieldmap along the ``source`` world axes, in Hz/mm, in the
+        space given by ``fieldmap_space``:
+
+        ``'target'``
+            Sampled in the target space, with shape ``(*target.shape[:3], 1, 3)``, from
+            :func:`~nipost.fieldmap.reconstruct_gradient`, whose ``fmap2epi`` maps
+            ``source`` world points to fieldmap points. Each volume is multiplied by
+            :math:`J_t = 1 + \tau_t\,\mathbf g\cdot(\tilde H_t^{-1})_{[:,p_t]}`,
+            where :math:`\mathbf g` is the gradient with respect to the source voxel
+            index and :math:`\tilde H_t` the volume's head motion in voxel coordinates.
+        ``'volume'``
+            The gradient of each volume's field, on the grid of ``fieldmap``, with shape
+            ``(*fieldmap.shape, 3)``, as from :func:`~nipost.fieldmap.estimate_gradient`.
+            Each volume is multiplied by :math:`J_t = 1 + \tau_t\,\partial_{p_t} F_t`,
+            sampled with the field.
+
+        :math:`(p_t, \tau_t)` is the volume's ``pe_info``, and the Jacobian is clipped
+        at 0. If ``None``, no modulation is applied. Requires ``fieldmap``.
     nthreads
         Number of threads to use for parallel resampling
     output_dtype
@@ -380,6 +451,18 @@ def resample_image[T: SpatialImage](
         Value to fill past edges of ``data`` if ``mode`` is ``'constant'``.
     prefilter
         Determines if ``data`` is pre-filtered before interpolation.
+    fieldmap_space
+        Space of ``fieldmap``:
+
+        ``'target'``
+            A 3D field sampled in the target space, used for every volume.
+        ``'volume'``
+            A 4D field on the voxel grid of ``source``, with one volume per volume of
+            ``source``, each in the undistorted space of that volume before head-motion
+            correction, as from a dynamic fieldmap estimation. Each volume's field is
+            sampled after head motion. If ``source`` was reoriented, for example with
+            :func:`~nipost.epi.ensure_positive_cosines`, ``fieldmap`` and
+            ``fieldmap_gradient`` must be reoriented the same way.
 
     Returns
     -------
@@ -388,6 +471,30 @@ def resample_image[T: SpatialImage](
     """
     if fieldmap_gradient is not None and fieldmap is None:
         raise ValueError('fieldmap_gradient requires fieldmap')
+    if fieldmap_space == 'volume':
+        if fieldmap is None:
+            raise ValueError("fieldmap_space='volume' requires fieldmap")
+        n_volumes = source.shape[3] if source.ndim > 3 else 1
+        if (
+            fieldmap.ndim != 4
+            or fieldmap.shape[:3] != source.shape[:3]
+            or fieldmap.shape[3] != n_volumes
+            or not np.allclose(fieldmap.affine, source.affine, atol=1e-4)
+        ):
+            raise ValueError(
+                "A fieldmap with fieldmap_space='volume' must be on the voxel grid of "
+                f'source, with one volume per source volume ({n_volumes}); '
+                f'got shape {fieldmap.shape}.'
+            )
+        if fieldmap_gradient is not None and (
+            fieldmap_gradient.shape != (*fieldmap.shape, 3)
+            or not np.allclose(fieldmap_gradient.affine, fieldmap.affine, atol=1e-4)
+        ):
+            raise ValueError(
+                "A fieldmap_gradient with fieldmap_space='volume' must be on the voxel grid "
+                f'of fieldmap, with shape {(*fieldmap.shape, 3)}; '
+                f'got shape {fieldmap_gradient.shape}.'
+            )
 
     if not isinstance(transforms, nt.TransformChain):
         transforms = nt.TransformChain([transforms])
@@ -423,7 +530,9 @@ def resample_image[T: SpatialImage](
     # Hz/mm along the source world axes -> Hz per source voxel
     gradient = None
     if fieldmap_gradient is not None:
-        g_mm = fieldmap_gradient.get_fdata(dtype='f4')[..., 0, :]
+        g_mm = fieldmap_gradient.get_fdata(dtype='f4')
+        if fieldmap_space == 'target':
+            g_mm = g_mm[..., 0, :]
         gradient = g_mm @ vox2ras[:3, :3].astype('f4')
 
     resampled_data = resample_series(
@@ -439,6 +548,7 @@ def resample_image[T: SpatialImage](
         mode=mode,
         cval=cval,
         prefilter=prefilter,
+        fmap_space=fieldmap_space,
     )
     resampled_img = target.__class__(resampled_data, target.affine, target.header)
     resampled_img.set_data_dtype('f4')

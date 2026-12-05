@@ -101,6 +101,31 @@ bold_mni = resample_image(
 )
 ```
 
+### Dynamic fieldmaps
+
+A dynamic fieldmap has one field per BOLD volume: a 4D image on the voxel grid of the
+BOLD series, each volume in the undistorted space of that BOLD volume before head-motion
+correction. Pass it with `fieldmap_space='volume'`, and each volume's field is sampled
+after head motion. For Jacobian modulation, pass the gradient of each volume's field,
+from `estimate_gradient`, as `fieldmap_gradient`. Reorient both with the BOLD series:
+
+```python
+from nipost import ensure_positive_cosines, estimate_gradient
+
+fmap_img = nb.load(dynamic_fmap_file)
+fmap, _ = ensure_positive_cosines(fmap_img)
+fmap_grad, _ = ensure_positive_cosines(estimate_gradient(fmap_img))
+bold_mni = resample_image(
+    source=bold,
+    target=target,
+    transforms=run2std,
+    fieldmap=fmap,
+    pe_info=pe_info,
+    fieldmap_gradient=fmap_grad,
+    fieldmap_space='volume',
+)
+```
+
 ## API reference
 
 ### Core (no optional dependencies)
@@ -110,6 +135,7 @@ bold_mni = resample_image(
 | `nipost.resample_image`          | Resample a 3-/4-D BOLD image into a target space, applying HMC + SDC in one interpolation pass. |
 | `nipost.reconstruct_fieldmap`    | Evaluate B-Spline fieldmap coefficients at the voxels of a target space.                        |
 | `nipost.reconstruct_gradient`    | Evaluate the fieldmap gradient at the voxels of a target space.                                 |
+| `nipost.estimate_gradient`       | Estimate the gradient of a fieldmap sampled on a voxel grid, by central differences.            |
 | `nipost.load_transforms`         | Load a series of transform files and compose them into a `nitransforms` chain.                  |
 | `nipost.get_trt`                 | Derive the total readout time from BIDS sidecar metadata.                                       |
 | `nipost.prepare_epi`             | Reorient an EPI image and derive per-volume phase-encoding info from its metadata.              |
