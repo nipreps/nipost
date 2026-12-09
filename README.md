@@ -34,8 +34,9 @@ from nipost import (
     reconstruct_gradient,
     resample_image,
 )
-from nipost.bids import collect_derivatives, collect_fieldmaps
+from nipost.bids import collect_derivatives, collect_fieldmaps, collect_transform_edges
 from nipost.bids.spec import load_spec
+from nipost.spaces import chain_spaces, fetch_chain, find_transform_chain, templateflow_edges
 
 # 1. Discover derivatives from an fMRIPrep output directory
 fmaps = collect_fieldmaps(deriv_root, entities={'subject': subject})
@@ -45,16 +46,22 @@ func = collect_derivatives(
     entities=bold_entities,
     params={'fmapid': list(fmaps['fieldmaps'])},
 )
-anat = collect_derivatives(
-    deriv_root,
-    spec=load_spec('anat'),
-    entities={'subject': subject},
-    params={'space': ['MNI152NLin2009cAsym']},
-)
 
 # 2. Build transform chains (HMC → boldref→anat → anat→std)
 transforms = func['transforms']
-anat2std_xfm = anat['transforms']['MNI152NLin2009cAsym']['forward']
+
+# The anatomical-to-template leg: fMRIPrep's own transform when it wrote one for
+# this space, otherwise the shortest chain through TemplateFlow's
+# template-to-template transforms (only those on the chain are downloaded).
+# Only the anat datatype is searched; the per-run transforms come from the func spec.
+space = 'MNI152NLin2009cAsym'
+anat_edges = collect_transform_edges(
+    deriv_root,
+    entities={'subject': subject, 'datatype': 'anat'},
+)
+anat2std_steps = find_transform_chain([*anat_edges, *templateflow_edges()], 'T1w', space)
+print(chain_spaces('T1w', anat2std_steps))  # e.g., ['T1w', 'MNI152NLin2009cAsym']
+anat2std_xfms, anat2std_inverse = fetch_chain(anat2std_steps)
 
 # fMRIPrep's --bold-coreg-level decides whether each run is coregistered to
 # the anatomical reference directly, or via a shared session/subject boldref
@@ -70,8 +77,8 @@ run2anat_xfms = next(
 )
 
 run2std = load_transforms(
-    [transforms['hmc'], *run2anat_xfms, anat2std_xfm],
-    inverse=[False],
+    [transforms['hmc'], *run2anat_xfms, *anat2std_xfms],
+    inverse=[False] * (1 + len(run2anat_xfms)) + anat2std_inverse,
 )
 
 # Orient the BOLD image and derive the phase-encoding info resampling needs
@@ -84,8 +91,8 @@ fmap_std = grad_std = None
 fmapid, fmap_xfms = next(((k, v) for k, v in func['fmap_transforms'].items() if v), (None, None))
 if fmapid is not None:
     fmap2std = load_transforms(
-        [fmap_xfms['run2fmap'], *run2anat_xfms, anat2std_xfm],
-        inverse=[True, *[False] * (len(run2anat_xfms) + 1)],
+        [fmap_xfms['run2fmap'], *run2anat_xfms, *anat2std_xfms],
+        inverse=[True, *[False] * len(run2anat_xfms), *anat2std_inverse],
     )
     # 'coeffs' is a list: one entry per B-Spline level.
     coeffs = [nb.load(path) for path in fmaps['fieldmaps'][fmapid]['coeffs']]
