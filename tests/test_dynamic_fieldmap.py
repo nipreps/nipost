@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
-from nipost import ensure_positive_cosines, prepare_epi, reconstruct_fieldmap, resample_image
+from nipost import get_pe_info, reconstruct_fieldmap, resample_image
 from nipost.resampling import resample_series
 from tests.test_fieldmap_reconstruct import ramp_coefficients
 from tests.test_frame_jacobian import RAS_2MM, epi, frame_jacobians
@@ -177,9 +177,9 @@ def test_jacobian_matches_spline_gradient():
 
 @pytest.mark.parametrize('code', ['i', 'i-', 'j', 'j-'])
 def test_reoriented_source_and_field(code):
-    """A source and its field, stored flipped, match RAS.
+    """A source and its field, stored flipped and passed as stored, match RAS.
 
-    The field is reoriented to the source, whether or not the caller reoriented it.
+    The field is reoriented to the source, whatever its stored orientation.
     """
     rng = np.random.default_rng(3)
     data = rng.random((*SHAPE, 2)).astype('f4')
@@ -198,9 +198,10 @@ def test_reoriented_source_and_field(code):
         (las_affine, (data[::-1], fields[::-1]), las_code),
     ):
         meta = {'PhaseEncodingDirection': pe_code, 'TotalReadoutTime': TRT}
-        source, pe_info = prepare_epi(img(arrays[0], affine), meta)
+        source = img(arrays[0], affine)
+        pe_info = get_pe_info(meta, source)
         stored = img(arrays[1], affine)
-        for fieldmap in (stored, ensure_positive_cosines(stored)[0]):
+        for fieldmap in (stored, nb.as_closest_canonical(stored)):
             out = resample_image(
                 source=source,
                 target=img(np.zeros(SHAPE), ras_affine),

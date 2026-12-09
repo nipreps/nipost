@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 
 import nibabel as nb
 
@@ -31,6 +32,9 @@ def ensure_positive_cosines(
     *positive*, respecting the axes ordering.
     For instance, *LAS* -> *RAS* or *ALS* -> *ARS*.
 
+    .. deprecated:: 0.4
+        Resampling needs no reorientation; see `get_pe_info`. Will be removed in 0.5.
+
     Returns
     -------
     img : nibabel.spatialimages.SpatialImage
@@ -38,6 +42,12 @@ def ensure_positive_cosines(
     axcodes : tuple[str, ...]
         Axis codes of the **original** image.
     """
+    warnings.warn(
+        'ensure_positive_cosines is deprecated and will be removed in nipost 0.5; '
+        'pass the image as stored, with get_pe_info.',
+        DeprecationWarning,
+        stacklevel=2,
+    )
     in_ornt = nb.io_orientation(img.affine)
     img_axcodes = nb.orientations.ornt2axcodes(in_ornt)
     out_ornt = in_ornt.copy()
@@ -166,33 +176,23 @@ def get_trt(
     raise ValueError('Unknown total-readout time specification')
 
 
-def prepare_epi(
-    img: nb.spatialimages.SpatialImage, metadata: dict[str, Any]
-) -> tuple[nb.spatialimages.SpatialImage, list[tuple[int, float]]]:
-    """Prepare an EPI image for resampling.
+def get_pe_info(
+    metadata: dict[str, Any], img: nb.spatialimages.SpatialImage
+) -> list[tuple[int, float]]:
+    """Return one ``(axis, signed total readout time)`` per volume of ``img`` (1 for 3-D).
 
-    For simplicity, the EPI image is reoriented to have all positive direction cosines.
-    This function updates the PhaseEncodingDirection metadata accordingly,
-    and returns the reoriented image and the corresponding phase encoding information.
+    The axis is a voxel axis of ``img`` as stored. The time is negative for a ``-`` direction.
+    The total readout time comes from ``get_trt(metadata, img)``. The data array is not read.
 
-    Returns
-    -------
-    img : :class:`~nibabel.spatialimages.SpatialImage`
-        Reoriented EPI image with all positive direction cosines.
-    pe_info : list[tuple[int, float]]
-        A tuple of (axis-index, signed-readout-time) for each volume in the EPI image.
+    >>> import numpy as np
+    >>> img = nb.Nifti1Image(np.zeros((4, 4, 4, 2)), np.eye(4))
+    >>> get_pe_info({'PhaseEncodingDirection': 'j-', 'TotalReadoutTime': 0.05}, img)
+    [(1, -0.05), (1, -0.05)]
     """
-    source, axcodes = ensure_positive_cosines(img)
-
+    pe_dir = metadata.get('PhaseEncodingDirection')
+    if pe_dir is None:
+        raise ValueError('PhaseEncodingDirection is required')
     trt = get_trt(metadata, img)
-    pe_dir = metadata['PhaseEncodingDirection']
-    pe_axis = 'ijk'.index(pe_dir[0])
-
-    pe_flip = pe_dir.endswith('-')
-    axis_flip = axcodes[pe_axis] in 'LPI'
-
-    pe_info: list[tuple[int, float]] = [
-        (pe_axis, -trt if (axis_flip ^ pe_flip) else trt)
-    ] * source.shape[3]
-
-    return source, pe_info
+    if pe_dir.endswith('-'):
+        trt = -trt
+    return [('ijk'.index(pe_dir[0]), trt)] * (img.shape[3] if img.ndim == 4 else 1)

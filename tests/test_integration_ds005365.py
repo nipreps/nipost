@@ -76,8 +76,8 @@ def test_demo_reproduces_checksum() -> None:
     from templateflow import TemplateFlowClient
 
     from nipost import (
+        get_pe_info,
         load_transforms,
-        prepare_epi,
         reconstruct_fieldmap,
         reconstruct_gradient,
         resample_image,
@@ -149,7 +149,8 @@ def test_demo_reproduces_checksum() -> None:
     # If the target data/metadata doesn't match, we can't validate the final result
     assert sha256(MNI_full.to_bytes()).hexdigest()[:8] == '5769f4e8'
 
-    bold, pe_info = prepare_epi(load_api(bold_file, SpatialImage), bold_file.get_metadata())
+    bold = load_api(bold_file, SpatialImage)
+    pe_info = get_pe_info(bold_file.get_metadata(), bold)
     MNI = nli.crop_img(MNI_full, copy_header=True)
     coeffs = [load_api(path, SpatialImage) for path in coeff_files]
 
@@ -173,7 +174,7 @@ def test_demo_reproduces_checksum() -> None:
     )
 
     # Data and affine are the important bits
-    assert sha256(np.asanyarray(bold_mni.dataobj).tobytes()).hexdigest()[:8] == '04de12bf'
+    assert sha256(np.asanyarray(bold_mni.dataobj).tobytes()).hexdigest()[:8] == 'e6dd33fa'
     assert sha256(bold_mni.affine.tobytes()).hexdigest()[:8] == 'c532bd33'
     # The full serialization (with header) is worth checking too
-    assert sha256(bold_mni.to_bytes()).hexdigest()[:8] == 'adaf3398'
+    assert sha256(bold_mni.to_bytes()).hexdigest()[:8] == '1d8a5c1e'

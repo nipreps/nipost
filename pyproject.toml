@@ -130,7 +130,7 @@ pass_env = [
   # Ensure getuser() works on Windows
   "LOGNAME", "USER", "LNAME", "USERNAME",
 ]
-commands = [["pytest", { replace = "posargs", extend = true }, "-k", "not integration"]]
+commands = [["pytest", { replace = "posargs", extend = true, default = ["-k", "not integration"]}]]
 pip_pre = { replace = "if", condition = "factor.pre", then = true, else = false }
 
 [tool.tox.env_run_base.set_env]

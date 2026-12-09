@@ -3,7 +3,7 @@ try:
 except ImportError:  # pragma: no cover
     __version__ = '0+unknown'
 
-from nipost.epi import ensure_positive_cosines, get_trt, prepare_epi
+from nipost.epi import ensure_positive_cosines, get_pe_info, get_trt
 from nipost.fieldmap import reconstruct_fieldmap, reconstruct_gradient
 from nipost.resampling import resample_image
 from nipost.spaces import NoTransformChainError, find_transform_chain
@@ -14,9 +14,9 @@ __all__ = [
     '__version__',
     'ensure_positive_cosines',
     'find_transform_chain',
+    'get_pe_info',
     'get_trt',
     'load_transforms',
-    'prepare_epi',
     'reconstruct_fieldmap',
     'reconstruct_gradient',
     'resample_image',

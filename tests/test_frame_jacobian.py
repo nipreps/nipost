@@ -7,7 +7,7 @@ from numpy.testing import assert_allclose
 from scipy.ndimage import gaussian_filter
 from scipy.spatial.transform import Rotation
 
-from nipost import prepare_epi, reconstruct_fieldmap, reconstruct_gradient, resample_image
+from nipost import get_pe_info, reconstruct_fieldmap, reconstruct_gradient, resample_image
 from tests.test_fieldmap_reconstruct import ramp_coefficients, rot_z
 
 _fmap2epi = rot_z(-0.1)
@@ -27,13 +27,10 @@ def smooth_coefficients() -> list[SpatialImage]:
 
 
 def epi(affine, shape, code='j', frames=2):
-    """A constant series through prepare_epi, TotalReadoutTime 0.05.
-
-    prepare_epi needs 4-D input: for a 3-D source, use ``bold.slicer[..., 0]`` and
-    ``pe_info[:1]``.
-    """
+    """A constant series, TotalReadoutTime 0.05, with its pe_info."""
     img = nb.Nifti1Image(np.ones((*shape, frames), dtype='f4'), affine)
-    return prepare_epi(img, {'PhaseEncodingDirection': code, 'TotalReadoutTime': 0.05})
+    meta = {'PhaseEncodingDirection': code, 'TotalReadoutTime': 0.05}
+    return img, get_pe_info(meta, img)
 
 
 def frame_jacobians(bold, pe_info, coefficients, fmap2epi, motion=None):
@@ -198,3 +195,47 @@ def test_resample_image_rejects_gradient_without_fieldmap():
             pe_info=pe_info,
             fieldmap_gradient=gradient,
         )
+
+
+@pytest.mark.parametrize('code', ['i', 'j-', 'k'])
+def test_resample_image_permuted_flipped_storage_matches_ras(code):
+    """Storage order and flips change neither the output nor the sign of the correction."""
+    rng = np.random.default_rng(0)
+    affine = rot_z(0.25) @ nb.affines.from_matvec(np.diag([2.0, 2.0, 2.5]), [-20, -22, -22])
+    ras = nb.Nifti1Image(rng.random((20, 22, 18, 2)).astype('f4'), affine)
+    target = nb.Nifti1Image(
+        np.zeros((16, 16, 14), 'f4'), nb.affines.from_matvec(np.eye(3) * 2.3, [-18, -18, -16])
+    )
+    rotation = Rotation.from_euler('xyz', [3, -2, 4], degrees=True).as_matrix()
+    motion = nt.linear.LinearTransformsMapping(
+        [nt.Affine(), nt.Affine(nb.affines.from_matvec(rotation, [1, -0.5, 0.7]))]
+    )
+    coefficients = smooth_coefficients()
+    field = reconstruct_fieldmap(coefficients, target, FMAP2EPI)
+    gradient = reconstruct_gradient(coefficients, target, FMAP2EPI, FMAP2EPI)
+
+    def resample(img, pe_code, fieldmap=field):
+        meta = {'PhaseEncodingDirection': pe_code, 'TotalReadoutTime': 0.05}
+        out = resample_image(
+            source=img,
+            target=target,
+            transforms=motion,
+            fieldmap=fieldmap,
+            pe_info=get_pe_info(meta, img),
+            fieldmap_gradient=gradient,
+            order=1,
+            mode='nearest',
+        )
+        return np.asanyarray(out.dataobj)
+
+    expected = resample(ras, code)
+    zero_field = nb.Nifti1Image(np.zeros_like(field.get_fdata()), target.affine)
+    assert np.abs(expected - resample(ras, code, zero_field)).max() > 0.1
+
+    axis, negative = 'ijk'.index(code[0]), code.endswith('-')
+    # (new axis order and direction per old axis) for a flipped and a PRS-like copy
+    for ornt in ([[0, -1], [1, 1], [2, 1]], [[1, -1], [0, 1], [2, -1]]):
+        stored = ras.as_reoriented(np.array(ornt))
+        new_axis, direction = ornt[axis]
+        stored_code = 'ijk'[new_axis] + ('-' if negative ^ (direction < 0) else '')
+        assert_allclose(resample(stored, stored_code), expected, atol=1e-5)
