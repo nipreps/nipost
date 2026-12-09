@@ -1,4 +1,6 @@
 # tests/test_epi.py
+from pathlib import Path
+
 import nibabel as nb
 import numpy as np
 import pytest
@@ -29,17 +31,25 @@ def test_get_trt_direct_total_readout_time():
     assert get_trt({'TotalReadoutTime': 0.05}) == 0.05
 
 
-def test_get_trt_effective_echo_spacing(tmp_path):
+@pytest.mark.parametrize('to_path', [str, Path])
+def test_get_trt_effective_echo_spacing(tmp_path, to_path):
     img = _img(np.eye(4))  # shape (4,4,4); PE axis j -> npe = 4
     p = tmp_path / 'bold.nii.gz'
     img.to_filename(p)
     meta = {'EffectiveEchoSpacing': 0.001, 'PhaseEncodingDirection': 'j'}
     # trt = ees * (npe - 1) = 0.001 * 3
-    assert get_trt(meta, str(p)) == pytest.approx(0.003)
+    assert get_trt(meta, to_path(p)) == pytest.approx(0.003)
 
 
 def test_get_trt_fallback():
     assert get_trt({}, fallback=0.1) == 0.1
+
+
+@pytest.mark.parametrize('fallback', [0.0, -0.1])
+def test_get_trt_rejects_nonpositive_fallback(fallback):
+    assert get_trt({'TotalReadoutTime': 0.05}, fallback=fallback) == 0.05
+    with pytest.raises(ValueError, match='fallback must be positive'):
+        get_trt({}, fallback=fallback)
 
 
 def test_get_trt_unknown_raises():
