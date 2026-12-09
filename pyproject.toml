@@ -22,6 +22,9 @@ bids = [
     "niworkflows >= 1.14.4",
     "msgspec[yaml]>=0.19",
 ]
+templateflow = [
+    "templateflow >= 25.1.0",
+]
 
 [dependency-groups]
 datalad = [

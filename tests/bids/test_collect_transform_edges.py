@@ -19,7 +19,8 @@ def disable_layout_cache():
 
 def _write(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('')
+    # PyBIDS parses JSON sidecars, so they must be valid JSON
+    path.write_text('{}' if path.suffix == '.json' else '')
 
 
 def test_collect_transform_edges(tmp_path, deriv_dataset):
@@ -30,7 +31,9 @@ def test_collect_transform_edges(tmp_path, deriv_dataset):
     _write(anat / 'sub-01_from-MNI152NLin2009cAsym_to-T1w_mode-image_xfm.h5')
     _write(anat / 'sub-01_from-T1w_to-fsnative_mode-image_xfm.txt')
     _write(func / 'sub-01_task-rest_from-boldref_to-T1w_mode-image_desc-coreg_xfm.txt')
-    # Not image-mode, and another subject: neither is an edge
+    # Sidecars, not image-mode, and another subject: none is an edge
+    _write(anat / 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.json')
+    _write(anat / 'sub-01_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.json')
     _write(anat / 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-points_xfm.h5')
     _write(root / 'sub-02' / 'anat' / 'sub-02_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.h5')
 

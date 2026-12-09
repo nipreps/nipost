@@ -263,11 +263,20 @@ def collect_transform_edges(derivatives_dir: Path, *, entities: dict) -> list[Xf
     Returns
     -------
     list of :class:`nipost.spaces.Xfm`
-        One edge per ``from-<X>_to-<Y>_mode-image_xfm`` file, for
+        One edge per ``from-<X>_to-<Y>_mode-image_xfm`` file in a format
+        :func:`nipost.load_transforms` reads (``.h5``, ``.txt`` or ``.mat``), for
         :func:`nipost.spaces.find_transform_chain`.
     """
     layout = get_layout(Path(derivatives_dir))
-    found = layout.get(**{**entities, 'suffix': 'xfm', 'mode': 'image'})
+    # Only the formats load_transforms() reads, so JSON sidecars are not edges
+    found = layout.get(
+        **{
+            **entities,
+            'suffix': 'xfm',
+            'mode': 'image',
+            'extension': ['.h5', '.txt', '.mat'],
+        }
+    )
     return sorted(
         (
             Xfm(path=f.path, frm=f.entities['from'], to=f.entities['to'])

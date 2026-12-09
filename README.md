@@ -18,6 +18,13 @@ For BIDS derivative discovery (`collect_derivatives`, `collect_fieldmaps`):
 pip install 'nipost[bids]'
 ```
 
+For transform chains through TemplateFlow's template-to-template transforms
+(`nipost.spaces.templateflow_edges`, `nipost.spaces.fetch_chain`):
+
+```bash
+pip install 'nipost[templateflow]'
+```
+
 **Requires Python ≥ 3.13.**
 
 ## Quick start
@@ -145,6 +152,7 @@ Requires `pybids`, `niworkflows`, and `msgspec[yaml]`.
 | `nipost.bids.collect_derivatives`  | Spec-driven discovery of fMRIPrep derivatives (images, transforms).                        |
 | `nipost.bids.collect_fieldmaps`    | Collect B-Spline fieldmap derivatives, grouped by fieldmap ID under the spec's group name. |
 | `nipost.bids.spec.load_spec`       | Load a bundled spec (`"anat"` / `"func"` / `"fmap"`) or a spec file.                       |
+| `nipost.bids.collect_transform_edges` | Index a dataset's image-mode transforms as edges for `nipost.spaces.find_transform_chain`. |
 | `nipost.bids.sanitize_space`       | Convert TemplateFlow cohort syntax to a BIDS entity value.                                 |
 | `nipost.bids.sanitize_fieldmap_id` | Convert an fMRIPrep fieldmap ID to a BIDS `fmapid` value.                                  |
 | `nipost.bids.spec.Spec`            | A spec: a mapping of group names to `Group`s. Alias for `dict[str, Group]`.                |
