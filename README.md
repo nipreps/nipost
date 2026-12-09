@@ -13,9 +13,8 @@ pip install nipost
 ```
 
 For BIDS derivative discovery (`collect_derivatives`, `collect_fieldmaps`), and for
-transform chains through TemplateFlow's template-to-template transforms
-(`nipost.spaces.templateflow_edges`, `nipost.spaces.fetch_chain`), which use the
-TemplateFlow client that niworkflows installs:
+`find_transform_chain` to fall back on TemplateFlow's template-to-template transforms
+(through the TemplateFlow client that niworkflows installs):
 
 ```bash
 pip install 'nipost[bids]'
@@ -28,15 +27,15 @@ pip install 'nipost[bids]'
 ```python
 import nibabel as nb
 from nipost import (
+    find_transform_chain,
     load_transforms,
     prepare_epi,
     reconstruct_fieldmap,
     reconstruct_gradient,
     resample_image,
 )
-from nipost.bids import collect_derivatives, collect_fieldmaps, collect_transform_edges
+from nipost.bids import collect_derivatives, collect_fieldmaps
 from nipost.bids.spec import load_spec
-from nipost.spaces import chain_spaces, fetch_chain, find_transform_chain, templateflow_edges
 
 # 1. Discover derivatives from an fMRIPrep output directory
 fmaps = collect_fieldmaps(deriv_root, entities={'subject': subject})
@@ -46,22 +45,24 @@ func = collect_derivatives(
     entities=bold_entities,
     params={'fmapid': list(fmaps['fieldmaps'])},
 )
+anat = collect_derivatives(
+    deriv_root,
+    spec=load_spec('anat'),
+    entities={'subject': subject},
+    params={'space': None},
+)
 
 # 2. Build transform chains (HMC → boldref→anat → anat→std)
 transforms = func['transforms']
 
-# The anatomical-to-template leg: fMRIPrep's own transform when it wrote one for
-# this space, otherwise the shortest chain through TemplateFlow's
-# template-to-template transforms (only those on the chain are downloaded).
-# Only the anat datatype is searched; the per-run transforms come from the func spec.
-space = 'MNI152NLin2009cAsym'
-anat_edges = collect_transform_edges(
-    deriv_root,
-    entities={'subject': subject, 'datatype': 'anat'},
+# fMRIPrep's own transform when it wrote one for this space; otherwise a chain
+# through TemplateFlow's template-to-template transforms, of which only those on
+# the chain are downloaded
+anat2std_xfms, anat2std_inv = find_transform_chain(
+    'T1w',
+    'MNI152NLin2009cAsym',
+    anat['all_transforms'],
 )
-anat2std_steps = find_transform_chain([*anat_edges, *templateflow_edges()], 'T1w', space)
-print(chain_spaces('T1w', anat2std_steps))  # e.g., ['T1w', 'MNI152NLin2009cAsym']
-anat2std_xfms, anat2std_inverse = fetch_chain(anat2std_steps)
 
 # fMRIPrep's --bold-coreg-level decides whether each run is coregistered to
 # the anatomical reference directly, or via a shared session/subject boldref
@@ -78,7 +79,7 @@ run2anat_xfms = next(
 
 run2std = load_transforms(
     [transforms['hmc'], *run2anat_xfms, *anat2std_xfms],
-    inverse=[False] * (1 + len(run2anat_xfms)) + anat2std_inverse,
+    inverse=[False] * (1 + len(run2anat_xfms)) + anat2std_inv,
 )
 
 # Orient the BOLD image and derive the phase-encoding info resampling needs
@@ -92,7 +93,7 @@ fmapid, fmap_xfms = next(((k, v) for k, v in func['fmap_transforms'].items() if 
 if fmapid is not None:
     fmap2std = load_transforms(
         [fmap_xfms['run2fmap'], *run2anat_xfms, *anat2std_xfms],
-        inverse=[True, *[False] * len(run2anat_xfms), *anat2std_inverse],
+        inverse=[True, *[False] * len(run2anat_xfms), *anat2std_inv],
     )
     # 'coeffs' is a list: one entry per B-Spline level.
     coeffs = [nb.load(path) for path in fmaps['fieldmaps'][fmapid]['coeffs']]
@@ -142,6 +143,7 @@ bold_mni = resample_image(
 | `nipost.reconstruct_fieldmap`    | Evaluate B-Spline fieldmap coefficients at the voxels of a target space.                        |
 | `nipost.reconstruct_gradient`    | Evaluate the fieldmap gradient at the voxels of a target space.                                 |
 | `nipost.load_transforms`         | Load a series of transform files and compose them into a `nitransforms` chain.                  |
+| `nipost.find_transform_chain`    | Find the transforms between two spaces, through TemplateFlow if needed (`nipost[bids]`).        |
 | `nipost.get_trt`                 | Derive the total readout time from BIDS sidecar metadata.                                       |
 | `nipost.prepare_epi`             | Reorient an EPI image and derive per-volume phase-encoding info from its metadata.              |
 | `nipost.ensure_positive_cosines` | Reorient an image so all direction cosines are positive (normalises PE axis bookkeeping).       |
@@ -155,7 +157,6 @@ Requires `pybids`, `niworkflows`, and `msgspec[yaml]`.
 | `nipost.bids.collect_derivatives`  | Spec-driven discovery of fMRIPrep derivatives (images, transforms).                        |
 | `nipost.bids.collect_fieldmaps`    | Collect B-Spline fieldmap derivatives, grouped by fieldmap ID under the spec's group name. |
 | `nipost.bids.spec.load_spec`       | Load a bundled spec (`"anat"` / `"func"` / `"fmap"`) or a spec file.                       |
-| `nipost.bids.collect_transform_edges` | Index a dataset's image-mode transforms as edges for `nipost.spaces.find_transform_chain`. |
 | `nipost.bids.sanitize_space`       | Convert TemplateFlow cohort syntax to a BIDS entity value.                                 |
 | `nipost.bids.sanitize_fieldmap_id` | Convert an fMRIPrep fieldmap ID to a BIDS `fmapid` value.                                  |
 | `nipost.bids.spec.Spec`            | A spec: a mapping of group names to `Group`s. Alias for `dict[str, Group]`.                |

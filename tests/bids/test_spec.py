@@ -238,7 +238,7 @@ def test_bundled_specs_load():
 
 def test_bundled_spec_group_names():
     """The group names are the public output keys, so pin them."""
-    assert set(load_spec('anat')) == {'images', 'transforms'}
+    assert set(load_spec('anat')) == {'images', 'all_transforms', 'transforms'}
     assert set(load_spec('func')) == {'boldrefs', 'transforms', 'fmap_transforms'}
     assert set(load_spec('fmap')) == {'fieldmaps'}
 

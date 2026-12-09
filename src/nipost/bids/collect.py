@@ -11,7 +11,6 @@ from bids.layout import Query as BIDSQuery
 
 from nipost.bids._layout import get_layout
 from nipost.bids.spec import _PLACEHOLDER_RE, Group, Query, Spec, load_spec
-from nipost.spaces import Xfm
 
 
 def _resolve(alt: dict, base: dict, scope: list[str] | None, params: dict) -> dict:
@@ -248,43 +247,6 @@ def collect_derivatives(
             for value in values
         }
     return out
-
-
-def collect_transform_edges(derivatives_dir: Path, *, entities: dict) -> list[Xfm]:
-    """Index the image-mode transforms of a derivatives dataset as edges between spaces
-
-    Parameters
-    ----------
-    derivatives_dir
-        Root of the derivatives dataset to search.
-    entities
-        BIDS entities to match, e.g. ``{'subject': '01', 'datatype': 'anat'}``.
-
-    Returns
-    -------
-    list of :class:`nipost.spaces.Xfm`
-        One edge per ``from-<X>_to-<Y>_mode-image_xfm`` file in a format
-        :func:`nipost.load_transforms` reads (``.h5``, ``.txt`` or ``.mat``), for
-        :func:`nipost.spaces.find_transform_chain`.
-    """
-    layout = get_layout(Path(derivatives_dir))
-    # Only the formats load_transforms() reads, so JSON sidecars are not edges
-    found = layout.get(
-        **{
-            **entities,
-            'suffix': 'xfm',
-            'mode': 'image',
-            'extension': ['.h5', '.txt', '.mat'],
-        }
-    )
-    return sorted(
-        (
-            Xfm(path=f.path, frm=f.entities['from'], to=f.entities['to'])
-            for f in found
-            if 'from' in f.entities and 'to' in f.entities
-        ),
-        key=lambda xfm: xfm.path,
-    )
 
 
 def collect_fieldmaps(

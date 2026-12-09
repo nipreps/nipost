@@ -664,6 +664,35 @@ def test_image_queries_ignore_json_sidecars(empty_root):
     assert out['images']['mask'].endswith('desc-brain_mask.nii.gz')
 
 
+def test_anat_all_transforms(empty_root):
+    """all_transforms holds every image-mode anatomical transform, and nothing else."""
+    anat = empty_root / 'sub-01' / 'anat'
+    func = empty_root / 'sub-01' / 'func'
+    kept = (
+        'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5',
+        'sub-01_from-MNI152NLin2009cAsym_to-T1w_mode-image_xfm.h5',
+        'sub-01_from-T1w_to-fsnative_mode-image_xfm.txt',
+    )
+    for name in kept:
+        _write(anat / name)
+
+    _write(anat / 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-points_xfm.h5')
+    _write(func / 'sub-01_task-rest_from-boldref_to-T1w_mode-image_desc-coreg_xfm.txt')
+    _write(empty_root / 'sub-02' / 'anat' / 'sub-02_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.h5')
+    # PyBIDS indexes sidecars with the same entities as their transforms
+    (anat / 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.json').write_text('{}')
+    (anat / 'sub-01_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.json').write_text('{}')
+
+    out = collect_derivatives(
+        empty_root,
+        spec=load_spec('anat'),
+        entities={'subject': '01'},
+        params={'space': None},
+    )
+
+    assert sorted(Path(path).name for path in out['all_transforms']['image']) == sorted(kept)
+
+
 def test_int_typed_entities_accept_strings(empty_root):
     """PyBIDS coerces the filter, so the axis has to coerce identically.
 

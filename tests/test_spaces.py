@@ -1,106 +1,166 @@
+from pathlib import Path
+
 import pytest
 
-from nipost.spaces import (
-    NoTransformChainError,
-    Step,
-    Xfm,
-    chain_spaces,
-    find_transform_chain,
-    parse_templateflow_xfm,
-)
+import nipost.spaces
+from nipost import NoTransformChainError, find_transform_chain
+from nipost.spaces import _Link, _parse_templateflow
 
-# fMRIPrep-shaped dataset transforms
-T1W_TO_2009C = Xfm(
-    'from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5', 'T1w', 'MNI152NLin2009cAsym'
-)
-C2009_TO_T1W = Xfm(
-    'from-MNI152NLin2009cAsym_to-T1w_mode-image_xfm.h5', 'MNI152NLin2009cAsym', 'T1w'
-)
-BOLD_TO_T1W = Xfm('from-boldref_to-T1w_mode-image_xfm.txt', 'boldref', 'T1w')
+# fMRIPrep-shaped transforms
+T1W_TO_2009C = 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5'
+C2009_TO_T1W = 'sub-01_from-MNI152NLin2009cAsym_to-T1w_mode-image_xfm.h5'
+T1W_TO_6 = 'sub-01_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.h5'
+T1W_TO_FS = 'sub-01_from-T1w_to-fsnative_mode-image_xfm.txt'
+BOLD_TO_T1W = 'sub-01_task-rest_from-boldref_to-T1w_mode-image_desc-coreg_xfm.txt'
 
 # TemplateFlow transforms
-TF_2009C_TO_6 = Xfm(
-    'tpl-MNI152NLin6Asym_from-MNI152NLin2009cAsym_mode-image_xfm.h5',
-    'MNI152NLin2009cAsym',
-    'MNI152NLin6Asym',
-    source='templateflow',
-)
-TF_6_TO_INFANT = Xfm(
-    'tpl-MNIInfant_cohort-2_from-MNI152NLin6Asym_mode-image_xfm.h5',
-    'MNI152NLin6Asym',
-    'MNIInfant+2',
-    source='templateflow',
-)
+TF_2009C_TO_6 = 'tpl-MNI152NLin6Asym_from-MNI152NLin2009cAsym_mode-image_xfm.h5'
+TF_6_TO_INFANT = 'tpl-MNIInfant_cohort-2_from-MNI152NLin6Asym_mode-image_xfm.h5'
+TF_LINKS = [
+    _Link(TF_2009C_TO_6, 'MNI152NLin2009cAsym', 'MNI152NLin6Asym', source='templateflow'),
+    _Link(TF_6_TO_INFANT, 'MNI152NLin6Asym', 'MNIInfant+2', source='templateflow'),
+]
 
 
-def test_same_space_is_empty_chain():
-    assert find_transform_chain([T1W_TO_2009C], 'T1w', 'T1w') == []
+@pytest.fixture
+def templateflow(monkeypatch):
+    """Stand in for TemplateFlow, recording which transforms are fetched"""
+    calls = {'listed': 0, 'fetched': []}
+
+    def links():
+        calls['listed'] += 1
+        return TF_LINKS
+
+    def fetch(link):
+        calls['fetched'].append(link.path)
+        return Path('/templateflow') / link.path
+
+    monkeypatch.setattr(nipost.spaces, '_templateflow_links', links)
+    monkeypatch.setattr(nipost.spaces, '_fetch_templateflow', fetch)
+    return calls
 
 
-def test_dataset_chain_through_linear_and_nonlinear():
-    steps = find_transform_chain([BOLD_TO_T1W, T1W_TO_2009C], 'boldref', 'MNI152NLin2009cAsym')
-    assert steps == [Step(BOLD_TO_T1W), Step(T1W_TO_2009C)]
+def names(paths):
+    return [Path(path).name for path in paths]
 
 
-def test_linear_edge_walked_backwards_is_inverted():
-    steps = find_transform_chain([BOLD_TO_T1W, C2009_TO_T1W], 'MNI152NLin2009cAsym', 'boldref')
-    assert steps == [Step(C2009_TO_T1W), Step(BOLD_TO_T1W, inverse=True)]
+def test_same_space_is_empty_chain(templateflow):
+    assert find_transform_chain('T1w', 'T1w', [T1W_TO_2009C]) == ([], [])
+    assert templateflow['listed'] == 0
 
 
-def test_nonlinear_edge_is_never_inverted():
-    with pytest.raises(NoTransformChainError):
-        find_transform_chain([T1W_TO_2009C], 'MNI152NLin2009cAsym', 'T1w')
+def test_dataset_transform_used_without_templateflow(templateflow):
+    paths, inverse = find_transform_chain('T1w', 'MNI152NLin2009cAsym', [T1W_TO_2009C])
+    assert (names(paths), inverse) == ([T1W_TO_2009C], [False])
+    assert templateflow['listed'] == 0
 
 
-def test_chain_through_templateflow_templates():
-    edges = [BOLD_TO_T1W, T1W_TO_2009C, TF_2009C_TO_6, TF_6_TO_INFANT]
-    steps = find_transform_chain(edges, 'boldref', 'MNIInfant+2')
-    assert [step.xfm for step in steps] == [
-        BOLD_TO_T1W,
-        T1W_TO_2009C,
-        TF_2009C_TO_6,
-        TF_6_TO_INFANT,
-    ]
-    assert chain_spaces('boldref', steps) == [
+def test_chain_through_linear_and_nonlinear(templateflow):
+    paths, inverse = find_transform_chain(
         'boldref',
-        'T1w',
         'MNI152NLin2009cAsym',
-        'MNI152NLin6Asym',
+        [BOLD_TO_T1W, T1W_TO_2009C],
+    )
+    assert (names(paths), inverse) == ([BOLD_TO_T1W, T1W_TO_2009C], [False, False])
+
+
+def test_linear_transform_followed_backwards_is_inverted(templateflow):
+    paths, inverse = find_transform_chain(
+        'fsnative',
+        'MNI152NLin2009cAsym',
+        [T1W_TO_FS, T1W_TO_2009C],
+    )
+    assert (names(paths), inverse) == ([T1W_TO_FS, T1W_TO_2009C], [True, False])
+
+
+def test_nonlinear_transform_is_never_inverted(templateflow):
+    with pytest.raises(NoTransformChainError):
+        find_transform_chain('MNI152NLin2009cAsym', 'T1w', [T1W_TO_2009C])
+
+    paths, inverse = find_transform_chain('MNI152NLin2009cAsym', 'T1w', [C2009_TO_T1W])
+    assert (names(paths), inverse) == ([C2009_TO_T1W], [False])
+
+
+def test_chain_through_templateflow(templateflow):
+    paths, inverse = find_transform_chain(
+        'boldref',
         'MNIInfant+2',
-    ]
-
-
-def test_dataset_transform_preferred_over_templateflow():
-    direct = Xfm('from-T1w_to-MNI152NLin6Asym_mode-image_xfm.h5', 'T1w', 'MNI152NLin6Asym')
-    tf_same_hop = Xfm(
-        'tpl-MNI152NLin6Asym_from-T1w_xfm.h5', 'T1w', 'MNI152NLin6Asym', source='templateflow'
+        [BOLD_TO_T1W, T1W_TO_2009C],
     )
-    steps = find_transform_chain([tf_same_hop, direct], 'T1w', 'MNI152NLin6Asym')
-    assert steps == [Step(direct)]
+    assert names(paths) == [BOLD_TO_T1W, T1W_TO_2009C, TF_2009C_TO_6, TF_6_TO_INFANT]
+    assert inverse == [False] * 4
+    # Only the TemplateFlow transforms on the chain are fetched
+    assert templateflow['fetched'] == [TF_2009C_TO_6, TF_6_TO_INFANT]
+    assert paths[2] == Path('/templateflow') / TF_2009C_TO_6
 
 
-def test_shorter_chain_beats_dataset_preference():
-    # Two dataset hops vs. one TemplateFlow hop: hop count is ranked first
-    a_to_b = Xfm('from-A_to-B_mode-image_xfm.h5', 'A', 'B')
-    b_to_c = Xfm('from-B_to-C_mode-image_xfm.h5', 'B', 'C')
-    tf_a_to_c = Xfm('tpl-C_from-A_xfm.h5', 'A', 'C', source='templateflow')
-    assert find_transform_chain([a_to_b, b_to_c, tf_a_to_c], 'A', 'C') == [Step(tf_a_to_c)]
+def test_shortest_chain_through_templateflow(templateflow):
+    # T1w -> MNI6 -> MNIInfant+2 is shorter than T1w -> 2009c -> MNI6 -> MNIInfant+2
+    paths, _ = find_transform_chain('T1w', 'MNIInfant+2', [T1W_TO_2009C, T1W_TO_6])
+    assert names(paths) == [T1W_TO_6, TF_6_TO_INFANT]
+    assert templateflow['fetched'] == [TF_6_TO_INFANT]
 
 
-def test_ambiguous_hop_raises():
-    dup = Xfm(
-        'from-T1w_to-MNI152NLin2009cAsym_desc-other_mode-image_xfm.h5',
-        'T1w',
-        'MNI152NLin2009cAsym',
-    )
+def test_dataset_transform_preferred_to_templateflow_for_one_step(templateflow):
+    # The dataset and TemplateFlow both link 2009c to MNI6; the dataset's file wins
+    c2009_to_6 = 'sub-01_from-MNI152NLin2009cAsym_to-MNI152NLin6Asym_mode-image_xfm.h5'
+    paths, _ = find_transform_chain('T1w', 'MNIInfant+2', [T1W_TO_2009C, c2009_to_6])
+    assert names(paths) == [T1W_TO_2009C, c2009_to_6, TF_6_TO_INFANT]
+    assert templateflow['fetched'] == [TF_6_TO_INFANT]
+
+
+def test_longer_dataset_chain_preferred_over_templateflow(templateflow):
+    # The dataset links the spaces in two steps, so TemplateFlow is not consulted
+    a_to_b = 'sub-01_from-MNI152NLin2009cAsym_to-B_mode-image_xfm.h5'
+    b_to_6 = 'sub-01_from-B_to-MNI152NLin6Asym_mode-image_xfm.h5'
+    paths, _ = find_transform_chain('MNI152NLin2009cAsym', 'MNI152NLin6Asym', [a_to_b, b_to_6])
+    assert names(paths) == [a_to_b, b_to_6]
+    assert templateflow['listed'] == 0
+
+
+def test_unreachable_space_raises(templateflow):
+    with pytest.raises(NoTransformChainError, match='T1w to UNCInfant'):
+        find_transform_chain('T1w', 'UNCInfant', [T1W_TO_2009C])
+
+    assert templateflow['listed'] == 1
+
+
+def test_ambiguous_transforms_raise(templateflow):
+    other = 'sub-01_desc-other_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5'
     with pytest.raises(ValueError, match='More than one transform'):
-        find_transform_chain([T1W_TO_2009C, dup], 'T1w', 'MNI152NLin2009cAsym')
+        find_transform_chain('T1w', 'MNI152NLin2009cAsym', [T1W_TO_2009C, other])
 
 
-def test_result_independent_of_edge_order():
-    edges = [BOLD_TO_T1W, T1W_TO_2009C, TF_2009C_TO_6, TF_6_TO_INFANT]
-    expected = find_transform_chain(edges, 'boldref', 'MNIInfant+2')
-    assert find_transform_chain(edges[::-1], 'boldref', 'MNIInfant+2') == expected
+def test_result_independent_of_order(templateflow):
+    transforms = [BOLD_TO_T1W, T1W_TO_2009C, T1W_TO_FS, C2009_TO_T1W]
+    expected = find_transform_chain('fsnative', 'MNIInfant+2', transforms)
+    assert find_transform_chain('fsnative', 'MNIInfant+2', transforms[::-1]) == expected
+
+
+def test_nested_collect_derivatives_output(templateflow):
+    """Takes collect_derivatives groups as they are, and skips non-transforms."""
+    anat_transforms = {
+        'MNI152NLin2009cAsym': {'forward': T1W_TO_2009C, 'reverse': C2009_TO_T1W},
+    }
+    all_transforms = {
+        'image': [
+            T1W_TO_2009C,  # Also in anat_transforms; not ambiguous
+            T1W_TO_FS,
+            'sub-01_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.json',
+            'sub-01_from-T1w_to-MNI152NLin6Asym_mode-points_xfm.h5',
+            'sub-01_desc-preproc_T1w.nii.gz',
+        ],
+    }
+    paths, inverse = find_transform_chain(
+        'fsnative',
+        'MNI152NLin2009cAsym',
+        [anat_transforms, all_transforms],
+    )
+    assert (names(paths), inverse) == ([T1W_TO_FS, T1W_TO_2009C], [True, False])
+
+    # Neither the sidecar nor the points-mode file links T1w to MNI6 in the dataset
+    paths, _ = find_transform_chain('T1w', 'MNI152NLin6Asym', all_transforms)
+    assert names(paths) == [T1W_TO_2009C, TF_2009C_TO_6]
 
 
 @pytest.mark.parametrize(
@@ -119,9 +179,9 @@ def test_result_independent_of_edge_order():
         ('tpl-MNI152NLin6Asym_res-01_T1w.nii.gz', None),
     ],
 )
-def test_parse_templateflow_xfm(name, expected):
-    xfm = parse_templateflow_xfm(name)
+def test_parse_templateflow(name, expected):
+    link = _parse_templateflow(name)
     if expected is None:
-        assert xfm is None
+        assert link is None
     else:
-        assert (xfm.frm, xfm.to, xfm.source) == (*expected, 'templateflow')
+        assert (link.frm, link.to, link.source) == (*expected, 'templateflow')
