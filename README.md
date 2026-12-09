@@ -12,7 +12,9 @@ that would occur if each transform were applied sequentially.
 pip install nipost
 ```
 
-For BIDS derivative discovery (`collect_derivatives`, `collect_fieldmaps`):
+For BIDS derivative discovery (`collect_derivatives`, `collect_fieldmaps`), and for
+`find_transform_chain` to fall back on TemplateFlow's template-to-template transforms
+(through the TemplateFlow client that niworkflows installs):
 
 ```bash
 pip install 'nipost[bids]'
@@ -25,6 +27,7 @@ pip install 'nipost[bids]'
 ```python
 import nibabel as nb
 from nipost import (
+    find_transform_chain,
     get_pe_info,
     load_transforms,
     reconstruct_fieldmap,
@@ -46,12 +49,20 @@ anat = collect_derivatives(
     deriv_root,
     spec=load_spec('anat'),
     entities={'subject': subject},
-    params={'space': ['MNI152NLin2009cAsym']},
+    params={'space': None},
 )
 
 # 2. Build transform chains (HMC → boldref→anat → anat→std)
 transforms = func['transforms']
-anat2std_xfm = anat['transforms']['MNI152NLin2009cAsym']['forward']
+
+# fMRIPrep's own transform when it wrote one for this space; otherwise a chain
+# through TemplateFlow's template-to-template transforms, of which only those on
+# the chain are downloaded
+anat2std_xfms, anat2std_inv = find_transform_chain(
+    'T1w',
+    'MNI152NLin2009cAsym',
+    anat['all_transforms'],
+)
 
 # fMRIPrep's --bold-coreg-level decides whether each run is coregistered to
 # the anatomical reference directly, or via a shared session/subject boldref
@@ -67,8 +78,8 @@ run2anat_xfms = next(
 )
 
 run2std = load_transforms(
-    [transforms['hmc'], *run2anat_xfms, anat2std_xfm],
-    inverse=[False],
+    [transforms['hmc'], *run2anat_xfms, *anat2std_xfms],
+    inverse=[False] * (1 + len(run2anat_xfms)) + anat2std_inv,
 )
 
 # Phase-encoding info for the BOLD series, in its voxel axes as stored
@@ -82,8 +93,8 @@ fmap_std = grad_std = None
 fmapid, fmap_xfms = next(((k, v) for k, v in func['fmap_transforms'].items() if v), (None, None))
 if fmapid is not None:
     fmap2std = load_transforms(
-        [fmap_xfms['run2fmap'], *run2anat_xfms, anat2std_xfm],
-        inverse=[True, *[False] * (len(run2anat_xfms) + 1)],
+        [fmap_xfms['run2fmap'], *run2anat_xfms, *anat2std_xfms],
+        inverse=[True, *[False] * len(run2anat_xfms), *anat2std_inv],
     )
     # 'coeffs' is a list: one entry per B-Spline level.
     coeffs = [nb.load(path) for path in fmaps['fieldmaps'][fmapid]['coeffs']]
@@ -133,6 +144,7 @@ bold_mni = resample_image(
 | `nipost.reconstruct_fieldmap`    | Evaluate B-Spline fieldmap coefficients at the voxels of a target space.                        |
 | `nipost.reconstruct_gradient`    | Evaluate the fieldmap gradient at the voxels of a target space.                                 |
 | `nipost.load_transforms`         | Load a series of transform files and compose them into a `nitransforms` chain.                  |
+| `nipost.find_transform_chain`    | Find the transforms between two spaces, through TemplateFlow if needed (`nipost[bids]`).        |
 | `nipost.get_trt`                 | Derive the total readout time from BIDS sidecar metadata.                                       |
 | `nipost.get_pe_info`             | Derive per-volume phase-encoding info from BIDS metadata, in the image's voxel axes.            |
 | `nipost.ensure_positive_cosines` | Deprecated: reorient an image so all direction cosines are positive.                            |
