@@ -12,17 +12,13 @@ that would occur if each transform were applied sequentially.
 pip install nipost
 ```
 
-For BIDS derivative discovery (`collect_derivatives`, `collect_fieldmaps`):
+For BIDS derivative discovery (`collect_derivatives`, `collect_fieldmaps`), and for
+transform chains through TemplateFlow's template-to-template transforms
+(`nipost.spaces.templateflow_edges`, `nipost.spaces.fetch_chain`), which use the
+TemplateFlow client that niworkflows installs:
 
 ```bash
 pip install 'nipost[bids]'
-```
-
-For transform chains through TemplateFlow's template-to-template transforms
-(`nipost.spaces.templateflow_edges`, `nipost.spaces.fetch_chain`):
-
-```bash
-pip install 'nipost[templateflow]'
 ```
 
 **Requires Python ≥ 3.13.**
