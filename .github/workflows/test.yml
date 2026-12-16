@@ -87,10 +87,10 @@ jobs:
             uv.lock
       - name: Install tox
         run: uv tool install -v tox --with=tox-uv
-      - name: Show tox config
-        run: tox c -e ${{ matrix.env }}
       - name: Setup test suite
         run: tox run -vv --notest -e ${{ matrix.env }}
+      - name: Show tox config
+        run: tox c -e ${{ matrix.env }}
       - name: Run test suite
         run: tox run -v --skip-pkg-install --exit-and-dump-after 1200 -e ${{ matrix.env }}
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
