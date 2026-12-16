@@ -42,6 +42,15 @@ images:
           desc: ribbon
           suffix: mask
           extension: [.nii.gz, .nii]
+all_transforms:
+  queries:
+    image:
+      entities:
+        - datatype: anat
+          mode: image
+          suffix: xfm
+          extension: [.h5, .txt, .mat]
+      multi: true
 transforms:
   per: space
   queries:
