@@ -181,6 +181,7 @@ def templateflow_api(monkeypatch):
         'MNI152NLin6Asym': [
             f'/tf/tpl-MNI152NLin6Asym/{TF_2009C_TO_6}',
             '/tf/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_from-MNI152NLin2009cAsym_mode-points_xfm.h5',
+            '/tf/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_from-MNIInfant+1_mode-image_xfm.h5',
         ],
         'MNIInfant': [f'/tf/tpl-MNIInfant/cohort-2/{TF_6_TO_INFANT}'],
         'fsLR': [],
@@ -199,10 +200,18 @@ def templateflow_api(monkeypatch):
 def test_templateflow_links_lists_image_transforms(templateflow_api):
     links = nipost.spaces._templateflow_links()
     assert [(link.frm, link.to, link.source) for link in links] == [
-        ('MNI152NLin2009cAsym', 'MNI152NLin6Asym', 'templateflow'),
+        ('MNIInfant+1', 'MNI152NLin6Asym', 'templateflow'),
         ('MNI152NLin6Asym', 'MNIInfant+2', 'templateflow'),
     ]
     # Listing downloads nothing
+    assert templateflow_api == []
+
+
+def test_mislabeled_templateflow_transform_is_not_used(templateflow_api):
+    # The file named 2009c -> MNI6 maps MNI6 -> 2009c (templateflow/tpl-MNI152NLin6Asym#9)
+    with pytest.raises(NoTransformChainError, match='links T1w to MNI152NLin6Asym'):
+        find_transform_chain('T1w', 'MNI152NLin6Asym', [T1W_TO_2009C])
+
     assert templateflow_api == []
 
 

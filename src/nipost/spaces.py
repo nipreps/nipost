@@ -46,6 +46,10 @@ _TF_XFM_RE = re.compile(
     r'_xfm\.h5$'
 )
 
+# TemplateFlow files that map images opposite to their names. TemplateFlow 2.0 removed
+# this one (templateflow/tpl-MNI152NLin6Asym#9), but clients before 27.0 still serve it.
+_TF_MISLABELED = frozenset({'tpl-MNI152NLin6Asym_from-MNI152NLin2009cAsym_mode-image_xfm.h5'})
+
 type _Transforms = str | os.PathLike[str] | Iterable[_Transforms] | Mapping[str, _Transforms]
 
 
@@ -246,12 +250,18 @@ def _best_step(here: str, there: str, candidates: list[_Step]) -> _Step:
 
 
 def _templateflow_links() -> list[_Link]:
-    """List TemplateFlow's template-to-template transforms, without downloading them"""
+    """List TemplateFlow's template-to-template transforms, without downloading them
+
+    Files known to map images opposite to their names are left out.
+    """
     from templateflow import api
 
     links = []
     for template in api.templates():
         for path in api.ls(template, suffix='xfm', extension='.h5'):
+            if Path(path).name in _TF_MISLABELED:
+                continue
+
             link = _parse_templateflow(path)
             if link is not None:
                 links.append(link)
