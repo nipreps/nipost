@@ -3,6 +3,7 @@ try:
 except ImportError:  # pragma: no cover
     __version__ = '0+unknown'
 
+from nipost.echoes import combine_echoes
 from nipost.epi import ensure_positive_cosines, get_pe_info, get_trt
 from nipost.fieldmap import reconstruct_fieldmap, reconstruct_gradient
 from nipost.resampling import resample_image
@@ -10,6 +11,7 @@ from nipost.transforms import load_transforms
 
 __all__ = [
     '__version__',
+    'combine_echoes',
     'ensure_positive_cosines',
     'get_pe_info',
     'get_trt',

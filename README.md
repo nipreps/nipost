@@ -123,6 +123,24 @@ bold_mni = resample_image(
 )
 ```
 
+### Multi-echo series
+
+Resample each echo as above, and the echo-combination weights (one volume per echo, on the
+BOLD reference grid) without head-motion or distortion correction and with linear
+interpolation. Then combine the echoes in the target space:
+
+```python
+weights_std = resample_image(
+    source=nb.load(weights_file),
+    target=target,
+    transforms=load_transforms([*run2anat_xfms, anat2std_xfm], inverse=[False]),
+    fieldmap=None,
+    pe_info=None,
+    order=1,
+)
+bold_std = combine_echoes(echoes_std, weights_std)
+```
+
 ## API reference
 
 ### Core (no optional dependencies)
@@ -130,6 +148,7 @@ bold_mni = resample_image(
 | Symbol                           | Description                                                                                     |
 | -------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `nipost.resample_image`          | Resample a 3-/4-D BOLD image into a target space, applying HMC + SDC in one interpolation pass. |
+| `nipost.combine_echoes`          | Combine the echoes of a multi-echo image with per-voxel weights.                                |
 | `nipost.reconstruct_fieldmap`    | Evaluate B-Spline fieldmap coefficients at the voxels of a target space.                        |
 | `nipost.reconstruct_gradient`    | Evaluate the fieldmap gradient at the voxels of a target space.                                 |
 | `nipost.load_transforms`         | Load a series of transform files and compose them into a `nitransforms` chain.                  |
