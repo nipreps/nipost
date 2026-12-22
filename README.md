@@ -25,6 +25,7 @@ pip install 'nipost[bids]'
 ```python
 import nibabel as nb
 from nipost import (
+    combine_echoes,
     get_pe_info,
     load_transforms,
     reconstruct_fieldmap,
@@ -123,6 +124,99 @@ bold_mni = resample_image(
 )
 ```
 
+### Multi-echo series
+
+`combine_echoes` averages the echoes of a multi-echo series with per-voxel weights, such as
+the optimal-combination weights that tedana's `t2smap` writes (since version 26.2.0): a 4-D
+image with one volume per echo. The weights here are on the grid of the run's BOLD reference.
+The echoes can be combined before or after they are resampled into the target space. The two
+examples continue from the quick start; `echo_files` are the raw echoes, in the order of the
+weights, and `pe_info` applies to all of them.
+
+#### Combine in the BOLD reference space (recommended)
+
+This is what fMRIPrep does. Head-motion and distortion correction resample each echo onto the
+BOLD reference, where the echoes are combined. Coregistration and normalization then resample
+the combined series, so the data are interpolated twice:
+
+```python
+echoes = [nb.load(path) for path in echo_files]
+weights = nb.load(weights_file)
+boldref = nb.load(func['boldrefs']['run'])
+
+# 1. HMC + SDC: resample each echo onto the BOLD reference
+fmap_boldref = grad_boldref = None
+if fmapid is not None:
+    fmap_boldref = reconstruct_fieldmap(coeffs, boldref, fmap2epi)
+    grad_boldref = reconstruct_gradient(coeffs, boldref, fmap2epi, fmap2epi)
+
+run2boldref = load_transforms([transforms['hmc']], inverse=[False])
+echoes_boldref = [
+    resample_image(
+        source=echo,
+        target=boldref,
+        transforms=run2boldref,
+        fieldmap=fmap_boldref,
+        fieldmap_gradient=grad_boldref,
+        pe_info=pe_info,
+    )
+    for echo in echoes
+]
+
+# 2. Combine the echoes
+combined_boldref = combine_echoes(echoes_boldref, weights)
+
+# 3. Coregistration + normalization: resample the combined series
+boldref2std = load_transforms([*run2anat_xfms, anat2std_xfm], inverse=[False])
+combined_std = resample_image(
+    source=combined_boldref,
+    target=target,
+    transforms=boldref2std,
+    fieldmap=None,
+    pe_info=None,
+)
+```
+
+#### Combine in the target space (experimental)
+
+Each echo is resampled into the target space in one shot, as in the quick start, and the
+echoes are combined there. The data are interpolated once, but the weights must be resampled
+too. Use linear interpolation for them (`order=1`): cubic interpolation can make weights
+negative. The result differs from that of combining in the BOLD reference space, and which is
+better is still being evaluated (see [#29](https://github.com/nipreps/nipost/issues/29)):
+
+```python
+echoes = [nb.load(path) for path in echo_files]
+weights = nb.load(weights_file)
+
+# 1. HMC + SDC + coregistration + normalization: resample each echo into the target space
+echoes_std = [
+    resample_image(
+        source=echo,
+        target=target,
+        transforms=run2std,
+        fieldmap=fmap_std,
+        fieldmap_gradient=grad_std,
+        pe_info=pe_info,
+    )
+    for echo in echoes
+]
+
+# 2. Resample the weights, which need no head-motion or distortion correction
+boldref2std = load_transforms([*run2anat_xfms, anat2std_xfm], inverse=[False])
+weights_std = resample_image(
+    source=weights,
+    target=target,
+    transforms=boldref2std,
+    fieldmap=None,
+    pe_info=None,
+    order=1,
+)
+
+# 3. Combine the echoes
+combined_std = combine_echoes(echoes_std, weights_std)
+```
+
 ## API reference
 
 ### Core (no optional dependencies)
@@ -130,6 +224,7 @@ bold_mni = resample_image(
 | Symbol                           | Description                                                                                     |
 | -------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `nipost.resample_image`          | Resample a 3-/4-D BOLD image into a target space, applying HMC + SDC in one interpolation pass. |
+| `nipost.combine_echoes`          | Combine the echoes of a multi-echo image with per-voxel weights.                                |
 | `nipost.reconstruct_fieldmap`    | Evaluate B-Spline fieldmap coefficients at the voxels of a target space.                        |
 | `nipost.reconstruct_gradient`    | Evaluate the fieldmap gradient at the voxels of a target space.                                 |
 | `nipost.load_transforms`         | Load a series of transform files and compose them into a `nitransforms` chain.                  |
