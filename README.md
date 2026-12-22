@@ -102,6 +102,25 @@ bold_mni = resample_image(
 )
 ```
 
+### Slice-timing correction
+
+If fMRIPrep corrected slice timing, correct the raw series in the same way before resampling
+it, and pass the result as `source`. This reproduces AFNI's `3dTshift` as fMRIPrep runs it,
+and does not require AFNI:
+
+```python
+slice_times = bold_metadata['SliceTiming']
+first, last = min(slice_times), max(slice_times)
+bold = correct_slice_timing(
+    nb.load(bold_file),
+    slice_times,
+    repetition_time=bold_metadata['RepetitionTime'],
+    reference_time=round(first + 0.5 * (last - first), 3),  # 0.5: fMRIPrep's --slice-time-ref
+    slice_encoding_direction=bold_metadata.get('SliceEncodingDirection', 'k'),
+    dummy_scans=dummy_scans,  # The number of non-steady-state volumes fMRIPrep found
+)
+```
+
 ### Dynamic fieldmaps
 
 A dynamic fieldmap has one field per BOLD volume, on the voxel grid of the BOLD series,
@@ -130,6 +149,7 @@ bold_mni = resample_image(
 | Symbol                           | Description                                                                                     |
 | -------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `nipost.resample_image`          | Resample a 3-/4-D BOLD image into a target space, applying HMC + SDC in one interpolation pass. |
+| `nipost.correct_slice_timing`    | Interpolate the slices of a BOLD series to a common time, as AFNI's `3dTshift` does.            |
 | `nipost.reconstruct_fieldmap`    | Evaluate B-Spline fieldmap coefficients at the voxels of a target space.                        |
 | `nipost.reconstruct_gradient`    | Evaluate the fieldmap gradient at the voxels of a target space.                                 |
 | `nipost.load_transforms`         | Load a series of transform files and compose them into a `nitransforms` chain.                  |
@@ -269,3 +289,6 @@ nipost supports Python ≥ 3.13.
 ## License
 
 Apache 2.0 — see [LICENSE](LICENSE) for details.
+
+`nipost.slice_timing` is adapted from [AFNI](https://github.com/afni/afni), portions of which are
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) — see [NOTICE](NOTICE).
