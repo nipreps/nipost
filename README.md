@@ -25,6 +25,7 @@ pip install 'nipost[bids]'
 ```python
 import nibabel as nb
 from nipost import (
+    combine_echoes,
     get_pe_info,
     load_transforms,
     reconstruct_fieldmap,

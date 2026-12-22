@@ -28,12 +28,13 @@ def combine_echoes[T: SpatialImage](
     ----------
     echoes
         The 3D image or 4D series of each echo, all on the same grid. Echoes are read one
-        at a time and not cached, so for images on disk, memory does not grow with the
-        number of echoes.
+        at a time and not cached, so for images on disk, only one is in memory at once.
+        An echo is ignored where its weight is 0, even if its signal is not finite.
     weights
         A 4D image with one volume of weights per echo, on the voxel grid of ``echoes``.
-        To combine echoes in another space, resample the weights there with
-        linear interpolation (``order=1``), which cannot make them negative.
+        Weights must be finite and not negative. To combine echoes in another space,
+        resample the weights there with linear interpolation (``order=1``), which keeps
+        them so; cubic interpolation can make them negative.
     weight_volumes
         The volume of ``weights`` that belongs to each of ``echoes``
         (default: the volumes are in the order of ``echoes``).
@@ -42,13 +43,13 @@ def combine_echoes[T: SpatialImage](
     -------
     combined
         The combined image, as float32, with the shape, affine and header of the first
-        echo. It is 0 where the weights do not sum to more than 0.
+        echo. It is 0 where every weight is 0.
 
     Raises
     ------
     ValueError
-        If there are no echoes, the weights do not have a volume for each echo, or the
-        images are not on the same grid.
+        If there are no echoes, the weights do not have a volume for each echo or are
+        negative or not finite, or the images are not on the same grid.
 
     Examples
     --------
@@ -94,15 +95,21 @@ def combine_echoes[T: SpatialImage](
         raise ValueError(
             f'Expected {len(echoes)} weight_volumes, one per echo; got {len(weight_volumes)}.'
         )
-    elif len(set(weight_volumes)) != len(echoes) or not set(weight_volumes) <= set(
-        range(n_volumes)
+    elif (
+        # bool is an int, but would index as a mask
+        any(isinstance(v, bool) or not isinstance(v, int | np.integer) for v in weight_volumes)
+        or len(set(weight_volumes)) != len(echoes)
+        or not set(weight_volumes) <= set(range(n_volumes))
     ):
         raise ValueError(
-            f'weight_volumes must be distinct volumes of the {n_volumes} in weights; '
-            f'got {list(weight_volumes)}.'
+            f'weight_volumes must be distinct integers from 0 to {n_volumes - 1}, the volumes '
+            f'of weights; got {list(weight_volumes)}.'
         )
 
     weight_data = weights.get_fdata(dtype='f4', caching='unchanged')
+    if not np.isfinite(weight_data).all() or (weight_data < 0).any():
+        raise ValueError('weights must be finite and not negative.')
+
     # Order F matches NIfTI, as in resample_series
     combined = np.zeros(first.shape, dtype='f4', order='F')
     total = np.zeros(first.shape[:3], dtype='f4', order='F')
@@ -111,11 +118,14 @@ def combine_echoes[T: SpatialImage](
     for echo, volume in zip(echoes, weight_volumes, strict=True):
         weight = weight_data[..., volume]
         total += weight
-        combined += echo.get_fdata(dtype='f4', caching='unchanged') * weight[..., *time_axis]
+        # 0 * NaN is NaN, so leave out voxels without weight
+        used = weight > 0
+        signal = echo.get_fdata(dtype='f4', caching='unchanged')
+        combined[used] += signal[used] * weight[used][..., *time_axis]
+        del signal  # Before the next echo is read
 
     has_weight = total > 0
     combined[has_weight] /= total[has_weight][..., *time_axis]
-    combined[~has_weight] = 0
 
     combined_img = first.__class__(combined, first.affine, first.header)
     combined_img.set_data_dtype('float32')

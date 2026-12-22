@@ -45,12 +45,40 @@ def test_combine_echoes(shape):
         assert_allclose(data[ijk], expected, rtol=1e-5)
 
 
-def test_combine_echoes_weight_volumes():
+@pytest.mark.parametrize('weight_volumes', [[2, 1, 0], np.array([2, 1, 0])])
+def test_combine_echoes_weight_volumes(weight_volumes):
     echoes, weights = make_echoes(), make_weights()
 
-    reordered = combine_echoes(echoes[::-1], weights, weight_volumes=[2, 1, 0])
+    reordered = combine_echoes(echoes[::-1], weights, weight_volumes=weight_volumes)
 
     assert_allclose(reordered.get_fdata(), combine_echoes(echoes, weights).get_fdata(), rtol=1e-5)
+
+
+@pytest.mark.parametrize('shape', [SHAPE, (*SHAPE, 6)])
+@pytest.mark.parametrize('value', [np.nan, np.inf])
+def test_combine_echoes_ignores_unweighted_signal(shape, value):
+    """An echo without weight in a voxel does not matter there, even if it is not finite."""
+    weights = np.full((*SHAPE, 2), 0.5)
+    weights[0, 0, 0] = [0, 1]
+    weights[1, 1, 1] = 0
+    bad = np.full(shape, 4.0)
+    bad[0, 0, 0] = bad[1, 1, 1] = value
+
+    combined = combine_echoes([image(bad), image(np.full(shape, 2.0))], image(weights))
+
+    expected = np.full(shape, 3.0)
+    expected[0, 0, 0] = 2
+    expected[1, 1, 1] = 0
+    assert_array_equal(combined.get_fdata(), expected)
+
+
+@pytest.mark.parametrize('value', [-0.1, np.nan, np.inf])
+def test_combine_echoes_rejects_bad_weights(value):
+    weights = np.full((*SHAPE, 3), 0.5)
+    weights[1, 1, 1, 1] = value
+
+    with pytest.raises(ValueError, match='finite and not negative'):
+        combine_echoes(make_echoes(), image(weights))
 
 
 def test_combine_echoes_header(tmp_path):
@@ -104,9 +132,11 @@ SHIFTED = nb.affines.from_matvec(AFFINE[:3, :3], AFFINE[:3, 3] + 0.5)
         (make_echoes(), image(np.ones((*SHAPE, 3)), SHIFTED), None, 'on the voxel grid'),
         (make_echoes(), make_weights(2), None, 'Expected 3 volumes of weights'),
         (make_echoes(), make_weights(), [0, 1], 'Expected 3 weight_volumes'),
-        (make_echoes(), make_weights(), [0, 1, 3], 'distinct volumes of the 3'),
-        (make_echoes(), make_weights(), [0, 1, -1], 'distinct volumes of the 3'),
-        (make_echoes(), make_weights(), [0, 1, 1], 'distinct volumes of the 3'),
+        (make_echoes(), make_weights(), [0, 1, 3], 'integers from 0 to 2'),
+        (make_echoes(), make_weights(), [0, 1, -1], 'integers from 0 to 2'),
+        (make_echoes(), make_weights(), [0, 1, 1], 'integers from 0 to 2'),
+        (make_echoes(), make_weights(), [0.0, 1.0, 2.0], 'integers from 0 to 2'),
+        (make_echoes(2), make_weights(2), [False, True], 'integers from 0 to 1'),
     ],
 )
 def test_combine_echoes_errors(echoes, weights, weight_volumes, match):
