@@ -1,0 +1,20 @@
+nipost
+Copyright The NiPreps Developers
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE), except for the
+portions described below.
+
+--------------------------------------------------------------------------------
+
+src/nipost/slice_timing.py contains material adapted from AFNI (https://github.com/afni/afni):
+src/3dTshift.c, src/thd_shift2.c, src/thd_detrend.c and src/csfft.c, by Robert W. Cox and the
+AFNI developers.
+
+Major portions of AFNI are copyrighted by the Medical College of Wisconsin, 1994-2000, and are
+released under the Creative Commons Attribution License (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+Later work by employees of the National Institutes of Health is in the public domain.
+
+Changes: the algorithm was rewritten in Python with array operations, only Fourier
+interpolation of linearly detrended series is implemented, and slices may be on any axis.
+The material is provided without warranties, as described in the license.

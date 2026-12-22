@@ -7,7 +7,8 @@ name = "nipost"
 description = "Minimal-derivatives resampling for the NiPreps post-processing family"
 readme = "README.md"
 requires-python = ">=3.13"
-license = "Apache-2.0"
+license = "Apache-2.0 AND CC-BY-4.0"  # CC-BY-4.0: slice_timing.py; see NOTICE
+license-files = ["LICENSE", "NOTICE"]
 dynamic = ["version"]
 dependencies = [
     "nitransforms >= 25.0.1",
