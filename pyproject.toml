@@ -116,6 +116,13 @@ omit = [
 
 ]
 
+[tool.coverage.report]
+# Old versions of coverage (the min environment) do not skip type-checking blocks by themselves
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+]
+
 [tool.tox]
 requires = ["tox>=4.42", "tox-uv>=1.37.10"]  # 4.42: factor conditions below
 env_list = ["dev", "dev-t", "min"]
