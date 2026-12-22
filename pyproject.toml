@@ -81,6 +81,7 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 module = [
     "bids.*",
+    "h5py.*",
     "niworkflows.*",
     "nilearn.*",
     "nitransforms.*",

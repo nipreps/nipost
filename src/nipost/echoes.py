@@ -32,9 +32,10 @@ def combine_echoes[T: SpatialImage](
         An echo is ignored where its weight is 0, even if its signal is not finite.
     weights
         A 4D image with one volume of weights per echo, on the voxel grid of ``echoes``.
-        Weights must be finite and not negative. To combine echoes in another space,
-        resample the weights there with linear interpolation (``order=1``), which keeps
-        them so; cubic interpolation can make them negative.
+        Weights must be finite and not negative. Weights are estimated in the BOLD
+        reference space, and combining echoes there matches fMRIPrep. Combining them in
+        another space is experimental: resample the weights there with linear
+        interpolation (``order=1``), as cubic interpolation can make them negative.
     weight_volumes
         The volume of ``weights`` that belongs to each of ``echoes``
         (default: the volumes are in the order of ``echoes``).
