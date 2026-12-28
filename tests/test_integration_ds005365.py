@@ -146,12 +146,12 @@ def test_demo_reproduces_checksum() -> None:
     coeff_files = fmaps['fieldmaps'][fmapid]['coeffs']
 
     MNI_full = load_api(MNI_file, Nifti1Image)
-    # If the target doesn't match, we can't validate the final result.
-    # The result depends on the target's grid and on the voxels crop_img keeps, not on
-    # how the mask is stored: TemplateFlow 2.0 stores it as 0/1 rather than as 0/255
-    # with a 1/255 scale factor, which changes the file but not the result.
-    mask = np.asanyarray(MNI_full.dataobj) > 0
-    assert sha256(MNI_full.affine.tobytes() + mask.tobytes()).hexdigest()[:8] == '82f22b99'
+    # If the target data/metadata doesn't match, we can't validate the final result.
+    # TemplateFlow has hosted two versions of this mask
+    assert sha256(MNI_full.to_bytes()).hexdigest()[:8] in (
+        '623a16ad',  # Re-stored as uint8 on 2026-12-12
+        '5769f4e8',  # Original, can drop after caches expire
+    )
 
     bold = load_api(bold_file, SpatialImage)
     pe_info = get_pe_info(bold_file.get_metadata(), bold)
