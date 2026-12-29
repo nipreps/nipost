@@ -6,6 +6,7 @@ import nipost
 def test_public_symbols_exposed():
     for name in (
         'resample_image',
+        'combine_echoes',
         'reconstruct_fieldmap',
         'reconstruct_gradient',
         'load_transforms',
